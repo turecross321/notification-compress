@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -16,6 +17,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.notificationcompress.MainActivity
 import com.notificationcompress.R
+import com.notificationcompress.data.VideoThumbnailLoader
 import com.notificationcompress.model.Formatters
 import com.notificationcompress.model.VideoItem
 import java.util.UUID
@@ -129,10 +131,14 @@ object NotificationHelper {
             pendingFlags,
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_NEW_VIDEO)
+        val thumbnail = VideoThumbnailLoader.loadNotificationThumbnail(context, video.uri)
+        val titleText = "New video recorded (${Formatters.formatBytes(video.sizeBytes)})"
+        val contentText = "Compress ${video.displayName}?"
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_NEW_VIDEO)
             .setSmallIcon(R.drawable.ic_stat_compress)
-            .setContentTitle("New video recorded (${Formatters.formatBytes(video.sizeBytes)})")
-            .setContentText("Compress ${video.displayName}?")
+            .setContentTitle(titleText)
+            .setContentText(contentText)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
             .setAutoCancel(true)
@@ -144,9 +150,19 @@ object NotificationHelper {
             )
             .addAction(0, "Custom", customPendingIntent)
             .addAction(0, "Dismiss", dismissPendingIntent)
-            .build()
 
-        safeNotify(context, notificationId, notification)
+        if (thumbnail != null) {
+            builder.setLargeIcon(thumbnail)
+            builder.setStyle(
+                NotificationCompat.BigPictureStyle()
+                    .bigPicture(thumbnail)
+                    .bigLargeIcon(null as Bitmap?)
+                    .setBigContentTitle(titleText)
+                    .setSummaryText(contentText)
+            )
+        }
+
+        safeNotify(context, notificationId, builder.build())
     }
 
     fun buildProgressNotification(
@@ -155,6 +171,7 @@ object NotificationHelper {
         targetMb: Double,
         progress: Int,
         workId: UUID,
+        thumbnail: Bitmap? = null,
     ): Notification {
         ensureChannels(context)
 
@@ -179,7 +196,7 @@ object NotificationHelper {
             "$displayName • $clampedProgress%"
         }
 
-        return NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+        val builder = NotificationCompat.Builder(context, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_stat_compress)
             .setContentTitle("Compressing (<${Formatters.formatMbLabel(targetMb)})")
             .setContentText(statusText)
@@ -189,7 +206,12 @@ object NotificationHelper {
             .setSilent(true)
             .setProgress(100, clampedProgress, indeterminate)
             .addAction(0, "Cancel", cancelPendingIntent)
-            .build()
+
+        if (thumbnail != null) {
+            builder.setLargeIcon(thumbnail)
+        }
+
+        return builder.build()
     }
 
     fun showCompressionComplete(
@@ -239,8 +261,9 @@ object NotificationHelper {
             pendingFlags,
         )
 
+        val thumbnail = VideoThumbnailLoader.loadNotificationThumbnail(context, outputUri)
         val bodyText = "$outputName (was ${Formatters.formatBytes(originalSizeBytes)})"
-        val notification = NotificationCompat.Builder(context, CHANNEL_COMPLETE)
+        val builder = NotificationCompat.Builder(context, CHANNEL_COMPLETE)
             .setSmallIcon(R.drawable.ic_stat_compress)
             .setContentTitle("Compressed to ${Formatters.formatBytes(compressedSizeBytes)}")
             .setContentText(bodyText)
@@ -251,9 +274,12 @@ object NotificationHelper {
             .setContentIntent(contentPendingIntent)
             .addAction(0, "Share", sharePendingIntent)
             .addAction(0, "Go to video", openPendingIntent)
-            .build()
 
-        safeNotify(context, notificationId, notification)
+        if (thumbnail != null) {
+            builder.setLargeIcon(thumbnail)
+        }
+
+        safeNotify(context, notificationId, builder.build())
     }
 
     fun showCompressionFailed(context: Context, displayName: String, errorMessage: String) {

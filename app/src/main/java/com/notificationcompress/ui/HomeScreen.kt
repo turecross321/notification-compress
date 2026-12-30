@@ -1,5 +1,6 @@
 package com.notificationcompress.ui
 
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -51,6 +52,7 @@ import java.util.UUID
 
 data class ActiveCompressionUi(
     val workId: UUID,
+    val videoUri: String?,
     val displayName: String,
     val progressPercent: Int,
     val targetMb: Double?,
@@ -64,6 +66,7 @@ private val WATCHER_TARGET_PRESETS_MB = listOf(10.0, 20.0, 50.0)
 fun HomeScreen(
     hasNotificationPermission: Boolean,
     hasVideoPermission: Boolean,
+    isIgnoringBatteryOptimizations: Boolean,
     watchEnabled: Boolean,
     defaultTargetMb: Double,
     onlyNotifyIfLargerThanTarget: Boolean,
@@ -73,6 +76,7 @@ fun HomeScreen(
     recentVideos: List<VideoItem>,
     history: List<CompressionHistoryEntry>,
     onRequestPermissions: () -> Unit,
+    onRequestBatteryOptimizationExemption: () -> Unit,
     onToggleWatchEnabled: (Boolean) -> Unit,
     onSelectDefaultTargetMb: (Double) -> Unit,
     onToggleOnlyNotifyIfLarger: (Boolean) -> Unit,
@@ -111,6 +115,14 @@ fun HomeScreen(
                         hasNotificationPermission = hasNotificationPermission,
                         hasVideoPermission = hasVideoPermission,
                         onRequestPermissions = onRequestPermissions,
+                    )
+                }
+            }
+
+            if (watchEnabled && hasNotificationPermission && hasVideoPermission && !isIgnoringBatteryOptimizations) {
+                item(key = "battery_optimization_banner") {
+                    BatteryOptimizationBannerCard(
+                        onRequestExemption = onRequestBatteryOptimizationExemption,
                     )
                 }
             }
@@ -297,6 +309,49 @@ private fun PermissionsBannerCard(
 }
 
 @Composable
+private fun BatteryOptimizationBannerCard(
+    onRequestExemption: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+        ),
+        shape = RoundedCornerShape(16.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Notifications,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+                Text(
+                    text = "Allow unrestricted background wakeup",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+            }
+            Text(
+                text = "Adaptive Battery Saver can delay new-video notifications. Allowing unrestricted battery only lets Android deliver the video-saved event — the app stays asleep at 0% idle usage.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+            Button(onClick = onRequestExemption) {
+                Text("Allow unrestricted")
+            }
+        }
+    }
+}
+
+@Composable
 private fun WatcherSettingsCard(
     watchEnabled: Boolean,
     defaultTargetMb: Double,
@@ -435,8 +490,14 @@ private fun ActiveCompressionCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                VideoThumbnail(
+                    uri = active.videoUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
+                    width = 56.dp,
+                    height = 42.dp,
+                    cornerRadius = 8.dp,
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (active.isEnqueued) "Queued for compression" else "Compressing video",
@@ -452,7 +513,6 @@ private fun ActiveCompressionCard(
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "${active.progressPercent.coerceIn(0, 100)}%",
                     style = MaterialTheme.typography.titleSmall,
@@ -505,22 +565,38 @@ private fun RecentVideoRowCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = video.displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                VideoThumbnail(
+                    uri = video.uri,
+                    width = 96.dp,
+                    height = 60.dp,
+                    durationMs = video.durationMs,
+                    cornerRadius = 10.dp,
                 )
-                val folderSuffix = video.relativePath.trim('/').takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
-                Text(
-                    text = "${Formatters.formatBytes(video.sizeBytes)} • ${Formatters.formatDuration(video.durationMs)}$folderSuffix",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = video.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val folderSuffix = video.relativePath.trim('/').takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
+                    Text(
+                        text = "${Formatters.formatBytes(video.sizeBytes)}$folderSuffix",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             Row(
@@ -567,8 +643,14 @@ private fun HistoryEntryCard(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            VideoThumbnail(
+                uri = entry.outputUri.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
+                width = 64.dp,
+                height = 46.dp,
+                cornerRadius = 8.dp,
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp),

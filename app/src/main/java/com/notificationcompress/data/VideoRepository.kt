@@ -15,6 +15,12 @@ import com.notificationcompress.model.VideoItem
 data class NewVideoScanResult(
     val readyVideos: List<VideoItem>,
     val hasPendingVideos: Boolean,
+    val earliestPendingDateAddedSec: Long? = null,
+)
+
+data class WatermarkPosition(
+    val dateAddedSec: Long,
+    val videoId: Long,
 )
 
 object VideoRepository {
@@ -168,6 +174,7 @@ object VideoRepository {
 
         val readyVideos = mutableListOf<VideoItem>()
         var hasPendingVideos = false
+        var earliestPendingDateAddedSec: Long? = null
 
         try {
             context.contentResolver.query(
@@ -224,6 +231,9 @@ object VideoRepository {
                     val sizeBytes = cursor.getLong(sizeCol)
                     if (isPending || sizeBytes <= 0L) {
                         hasPendingVideos = true
+                        if (earliestPendingDateAddedSec == null || dateAddedSec < earliestPendingDateAddedSec) {
+                            earliestPendingDateAddedSec = dateAddedSec
+                        }
                         continue
                     }
 
@@ -250,7 +260,49 @@ object VideoRepository {
         return NewVideoScanResult(
             readyVideos = readyVideos,
             hasPendingVideos = hasPendingVideos,
+            earliestPendingDateAddedSec = earliestPendingDateAddedSec,
         )
+    }
+
+    /**
+     * Advances the last-seen watermark across [readyVideos] without jumping past an
+     * earlier still-pending video (so a long recording that finishes after a short
+     * video is never skipped).
+     */
+    fun computeNextWatermark(
+        currentDateAddedSec: Long,
+        currentVideoId: Long,
+        readyVideos: List<VideoItem>,
+        earliestPendingDateAddedSec: Long?,
+    ): WatermarkPosition {
+        return computeNextWatermarkFromPositions(
+            currentDateAddedSec = currentDateAddedSec,
+            currentVideoId = currentVideoId,
+            readyPositions = readyVideos.map { WatermarkPosition(it.dateAddedSec, it.id) },
+            earliestPendingDateAddedSec = earliestPendingDateAddedSec,
+        )
+    }
+
+    internal fun computeNextWatermarkFromPositions(
+        currentDateAddedSec: Long,
+        currentVideoId: Long,
+        readyPositions: List<WatermarkPosition>,
+        earliestPendingDateAddedSec: Long?,
+    ): WatermarkPosition {
+        var maxDate = currentDateAddedSec
+        var maxId = currentVideoId
+        for (pos in readyPositions) {
+            if (earliestPendingDateAddedSec != null && pos.dateAddedSec >= earliestPendingDateAddedSec) {
+                continue
+            }
+            if (pos.dateAddedSec > maxDate) {
+                maxDate = pos.dateAddedSec
+                maxId = pos.videoId
+            } else if (pos.dateAddedSec == maxDate && pos.videoId > maxId) {
+                maxId = pos.videoId
+            }
+        }
+        return WatermarkPosition(dateAddedSec = maxDate, videoId = maxId)
     }
 
     fun getVideoInfoFromUri(context: Context, uri: Uri): VideoItem? {

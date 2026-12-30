@@ -9,7 +9,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.MediaStore
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -49,6 +51,7 @@ class MainActivity : ComponentActivity() {
 
     private var hasNotificationPermission by mutableStateOf(false)
     private var hasVideoPermission by mutableStateOf(false)
+    private var isIgnoringBatteryOptimizations by mutableStateOf(true)
     private var watchEnabled by mutableStateOf(true)
     private var defaultTargetMb by mutableDoubleStateOf(20.0)
     private var onlyNotifyIfLargerThanTarget by mutableStateOf(false)
@@ -124,6 +127,7 @@ class MainActivity : ComponentActivity() {
                 val activeCompressions = workInfos
                     .filter { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
                     .map { info ->
+                        val videoUri = info.progress.getString(VideoCompressWorker.KEY_VIDEO_URI)
                         val name = info.progress.getString(VideoCompressWorker.KEY_DISPLAY_NAME)
                             ?.takeIf { it.isNotBlank() }
                             ?: "Compressing video..."
@@ -132,6 +136,7 @@ class MainActivity : ComponentActivity() {
                             .takeIf { it > 0.0 }
                         ActiveCompressionUi(
                             workId = info.id,
+                            videoUri = videoUri,
                             displayName = name,
                             progressPercent = progress,
                             targetMb = targetMb,
@@ -150,6 +155,7 @@ class MainActivity : ComponentActivity() {
                 HomeScreen(
                     hasNotificationPermission = hasNotificationPermission,
                     hasVideoPermission = hasVideoPermission,
+                    isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                     watchEnabled = watchEnabled,
                     defaultTargetMb = defaultTargetMb,
                     onlyNotifyIfLargerThanTarget = onlyNotifyIfLargerThanTarget,
@@ -159,6 +165,7 @@ class MainActivity : ComponentActivity() {
                     recentVideos = recentVideos,
                     history = history,
                     onRequestPermissions = { requestMissingPermissions() },
+                    onRequestBatteryOptimizationExemption = { requestBatteryOptimizationExemption() },
                     onToggleWatchEnabled = { enabled ->
                         watchEnabled = enabled
                         prefs.watchEnabled = enabled
@@ -278,6 +285,27 @@ class MainActivity : ComponentActivity() {
             true
         }
         hasVideoPermission = VideoRepository.hasVideoPermission(this)
+        val pm = getSystemService(PowerManager::class.java)
+        isIgnoringBatteryOptimizations = pm?.isIgnoringBatteryOptimizations(packageName) ?: true
+    }
+
+    private fun requestBatteryOptimizationExemption() {
+        try {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+                Toast.makeText(
+                    this,
+                    "Open App info → App battery usage → Unrestricted",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
     }
 
     private fun requestMissingPermissions() {
@@ -311,7 +339,7 @@ class MainActivity : ComponentActivity() {
                 prefs.lastSeenDateAddedSec = latestDateAddedSec
             }
             if (prefs.watchEnabled) {
-                VideoWatchWorker.scheduleWatcher(this@MainActivity)
+                VideoWatchWorker.ensureWatcherArmed(this@MainActivity)
             }
         }
     }

@@ -2,6 +2,7 @@ package com.notificationcompress.compress
 
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import androidx.work.CoroutineWorker
@@ -12,9 +13,12 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.notificationcompress.data.AppPrefs
+import com.notificationcompress.data.VideoThumbnailLoader
 import com.notificationcompress.model.CompressionHistoryEntry
 import com.notificationcompress.notification.NotificationHelper
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 class VideoCompressWorker(
@@ -42,14 +46,19 @@ class VideoCompressWorker(
         val videoUri = Uri.parse(uriString)
         NotificationHelper.ensureChannels(applicationContext)
 
+        val thumbnail = withContext(Dispatchers.IO) {
+            VideoThumbnailLoader.loadNotificationThumbnail(applicationContext, videoUri)
+        }
+
         try {
-            setForeground(createForegroundInfo(displayName, targetMb, 0))
+            setForeground(createForegroundInfo(displayName, targetMb, 0, thumbnail))
         } catch (_: Exception) {
             // Continue even if foreground service promotion is restricted
         }
 
         setProgress(
             workDataOf(
+                KEY_VIDEO_URI to uriString,
                 KEY_PROGRESS to 0,
                 KEY_STATUS_TEXT to "Preparing compression...",
                 KEY_DISPLAY_NAME to displayName,
@@ -71,6 +80,7 @@ class VideoCompressWorker(
                         lastProgress = progress
                         setProgressAsync(
                             workDataOf(
+                                KEY_VIDEO_URI to uriString,
                                 KEY_PROGRESS to progress,
                                 KEY_STATUS_TEXT to "Compressing... $progress%",
                                 KEY_DISPLAY_NAME to displayName,
@@ -78,7 +88,7 @@ class VideoCompressWorker(
                             )
                         )
                         try {
-                            setForegroundAsync(createForegroundInfo(displayName, targetMb, progress))
+                            setForegroundAsync(createForegroundInfo(displayName, targetMb, progress, thumbnail))
                         } catch (_: Exception) {
                         }
                     }
@@ -143,6 +153,7 @@ class VideoCompressWorker(
         displayName: String,
         targetMb: Double,
         progress: Int,
+        thumbnail: Bitmap? = null,
     ): ForegroundInfo {
         val notification = NotificationHelper.buildProgressNotification(
             context = applicationContext,
@@ -150,6 +161,7 @@ class VideoCompressWorker(
             targetMb = targetMb,
             progress = progress,
             workId = id,
+            thumbnail = thumbnail,
         )
         val notificationId = NOTIFICATION_ID_BASE + (id.hashCode() and 0x7FFF)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

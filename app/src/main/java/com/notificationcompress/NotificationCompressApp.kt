@@ -18,7 +18,7 @@ class NotificationCompressApp : Application() {
                 prefs.lastSeenVideoId = latestId
                 prefs.lastSeenDateAddedSec = latestDateAddedSec
             }
-            VideoWatchWorker.scheduleWatcher(this)
+            VideoWatchWorker.ensureWatcherArmed(this)
         }
     }
 }
