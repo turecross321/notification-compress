@@ -3,6 +3,7 @@ package com.notificationcompress.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.notificationcompress.model.CompressionHistoryEntry
+import com.notificationcompress.model.PendingAutoDelete
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -21,6 +22,10 @@ class AppPrefs(context: Context) {
     var onlyNotifyIfLargerThanTarget: Boolean
         get() = prefs.getBoolean(KEY_ONLY_NOTIFY_IF_LARGER, false)
         set(value) = prefs.edit().putBoolean(KEY_ONLY_NOTIFY_IF_LARGER, value).apply()
+
+    var autoDeleteCompressedAfter10Min: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_DELETE_AFTER_10_MIN, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_DELETE_AFTER_10_MIN, value).apply()
 
     var watchAllFolders: Boolean
         get() = prefs.getBoolean(KEY_WATCH_ALL_FOLDERS, false)
@@ -108,6 +113,8 @@ class AppPrefs(context: Context) {
                             compressedSizeBytes = obj.optLong("compressedSizeBytes"),
                             targetMb = obj.optDouble("targetMb", 20.0),
                             timestampMs = obj.optLong("timestampMs"),
+                            autoDeleteAtMs = obj.optLong("autoDeleteAtMs", -1L).takeIf { it > 0L },
+                            deletedAtMs = obj.optLong("deletedAtMs", -1L).takeIf { it > 0L },
                         )
                     )
                 }
@@ -120,9 +127,91 @@ class AppPrefs(context: Context) {
     fun addHistoryEntry(entry: CompressionHistoryEntry) {
         val list = getHistory().toMutableList()
         list.add(0, entry)
-        val trimmed = list.take(30)
+        saveHistory(list.take(30))
+    }
+
+    fun markHistoryEntryDeleted(entryId: String, outputUri: String, deletedAtMs: Long) {
+        val updated = getHistory().map { item ->
+            if (item.id == entryId || (outputUri.isNotBlank() && item.outputUri == outputUri)) {
+                item.copy(autoDeleteAtMs = null, deletedAtMs = deletedAtMs)
+            } else {
+                item
+            }
+        }
+        saveHistory(updated)
+    }
+
+    fun clearAutoDeleteForHistoryEntry(entryId: String) {
+        val updated = getHistory().map { item ->
+            if (item.id == entryId) {
+                item.copy(autoDeleteAtMs = null)
+            } else {
+                item
+            }
+        }
+        saveHistory(updated)
+    }
+
+    fun clearPendingAutoDeleteFromHistory() {
+        val updated = getHistory().map { item ->
+            if (item.deletedAtMs == null && item.autoDeleteAtMs != null) {
+                item.copy(autoDeleteAtMs = null)
+            } else {
+                item
+            }
+        }
+        saveHistory(updated)
+    }
+
+    fun clearHistory() {
+        prefs.edit().remove(KEY_HISTORY_JSON).apply()
+    }
+
+    fun getPendingAutoDeletes(): List<PendingAutoDelete> {
+        val raw = prefs.getString(KEY_PENDING_AUTO_DELETES_JSON, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.optString("id")
+                    val outputUri = obj.optString("outputUri")
+                    val deleteAtMs = obj.optLong("deleteAtMs", 0L)
+                    if (id.isNotBlank() && outputUri.isNotBlank() && deleteAtMs > 0L) {
+                        add(
+                            PendingAutoDelete(
+                                id = id,
+                                outputUri = outputUri,
+                                outputName = obj.optString("outputName"),
+                                deleteAtMs = deleteAtMs,
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addPendingAutoDelete(item: PendingAutoDelete) {
+        val list = getPendingAutoDeletes().filterNot { it.id == item.id }.toMutableList()
+        list.add(item)
+        savePendingAutoDeletes(list)
+    }
+
+    fun removePendingAutoDelete(entryId: String) {
+        val list = getPendingAutoDeletes().filterNot { it.id == entryId }
+        savePendingAutoDeletes(list)
+    }
+
+    fun clearPendingAutoDeletes() {
+        prefs.edit().remove(KEY_PENDING_AUTO_DELETES_JSON).apply()
+    }
+
+    private fun saveHistory(entries: List<CompressionHistoryEntry>) {
         val arr = JSONArray()
-        trimmed.forEach { item ->
+        entries.forEach { item ->
             arr.put(
                 JSONObject().apply {
                     put("id", item.id)
@@ -133,18 +222,37 @@ class AppPrefs(context: Context) {
                     put("compressedSizeBytes", item.compressedSizeBytes)
                     put("targetMb", item.targetMb)
                     put("timestampMs", item.timestampMs)
+                    item.autoDeleteAtMs?.let { put("autoDeleteAtMs", it) }
+                    item.deletedAtMs?.let { put("deletedAtMs", it) }
                 }
             )
         }
         prefs.edit().putString(KEY_HISTORY_JSON, arr.toString()).apply()
     }
 
-    fun clearHistory() {
-        prefs.edit().remove(KEY_HISTORY_JSON).apply()
+    private fun savePendingAutoDeletes(items: List<PendingAutoDelete>) {
+        if (items.isEmpty()) {
+            prefs.edit().remove(KEY_PENDING_AUTO_DELETES_JSON).apply()
+            return
+        }
+        val arr = JSONArray()
+        items.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("outputUri", item.outputUri)
+                    put("outputName", item.outputName)
+                    put("deleteAtMs", item.deleteAtMs)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_PENDING_AUTO_DELETES_JSON, arr.toString()).apply()
     }
 
     companion object {
         const val OUTPUT_SUBDIR = "NotificationCompress"
+        const val AUTO_DELETE_DELAY_MINUTES = 10L
+        const val AUTO_DELETE_DELAY_MS = AUTO_DELETE_DELAY_MINUTES * 60L * 1000L
         val DEFAULT_WATCHED_FOLDERS: Set<String> = setOf(
             "DCIM/Camera",
             "DCIM/Screen recordings",
@@ -165,6 +273,7 @@ class AppPrefs(context: Context) {
         private const val KEY_WATCH_ENABLED = "watch_enabled"
         private const val KEY_DEFAULT_TARGET_MB = "default_target_mb"
         private const val KEY_ONLY_NOTIFY_IF_LARGER = "only_notify_if_larger"
+        private const val KEY_AUTO_DELETE_AFTER_10_MIN = "auto_delete_after_10_min"
         private const val KEY_WATCH_ALL_FOLDERS = "watch_all_folders"
         private const val KEY_WATCHED_FOLDERS = "watched_folders"
         private const val KEY_LAST_SEEN_VIDEO_ID = "last_seen_video_id"
@@ -172,5 +281,6 @@ class AppPrefs(context: Context) {
         private const val KEY_NOTIFIED_IDS = "notified_ids"
         private const val KEY_OWN_OUTPUT_NAMES = "own_output_names"
         private const val KEY_HISTORY_JSON = "history_json"
+        private const val KEY_PENDING_AUTO_DELETES_JSON = "pending_auto_deletes_json"
     }
 }

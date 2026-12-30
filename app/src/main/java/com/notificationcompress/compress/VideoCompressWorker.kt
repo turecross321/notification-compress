@@ -15,6 +15,7 @@ import androidx.work.workDataOf
 import com.notificationcompress.data.AppPrefs
 import com.notificationcompress.data.VideoThumbnailLoader
 import com.notificationcompress.model.CompressionHistoryEntry
+import com.notificationcompress.model.PendingAutoDelete
 import com.notificationcompress.notification.NotificationHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -95,18 +96,44 @@ class VideoCompressWorker(
                 },
             )
 
-            AppPrefs(applicationContext).addHistoryEntry(
+            val prefs = AppPrefs(applicationContext)
+            val completedAtMs = System.currentTimeMillis()
+            val entryId = id.toString()
+            val autoDeleteAtMs = if (prefs.autoDeleteCompressedAfter10Min) {
+                AutoDeleteWorker.computeDeleteAtMs(completedAtMs)
+            } else {
+                null
+            }
+
+            prefs.addHistoryEntry(
                 CompressionHistoryEntry(
-                    id = id.toString(),
+                    id = entryId,
                     originalName = displayName,
                     outputName = outcome.outputName,
                     outputUri = outcome.outputUri.toString(),
                     originalSizeBytes = outcome.originalSizeBytes,
                     compressedSizeBytes = outcome.compressedSizeBytes,
                     targetMb = targetMb,
-                    timestampMs = System.currentTimeMillis(),
+                    timestampMs = completedAtMs,
+                    autoDeleteAtMs = autoDeleteAtMs,
                 )
             )
+
+            if (autoDeleteAtMs != null) {
+                prefs.addPendingAutoDelete(
+                    PendingAutoDelete(
+                        id = entryId,
+                        outputUri = outcome.outputUri.toString(),
+                        outputName = outcome.outputName,
+                        deleteAtMs = autoDeleteAtMs,
+                    )
+                )
+                AutoDeleteWorker.schedule(
+                    context = applicationContext,
+                    entryId = entryId,
+                    delayMs = AppPrefs.AUTO_DELETE_DELAY_MS,
+                )
+            }
 
             NotificationHelper.showCompressionComplete(
                 context = applicationContext,
@@ -115,6 +142,11 @@ class VideoCompressWorker(
                 outputUri = outcome.outputUri,
                 originalSizeBytes = outcome.originalSizeBytes,
                 compressedSizeBytes = outcome.compressedSizeBytes,
+                autoDeleteMinutes = if (autoDeleteAtMs != null) {
+                    AppPrefs.AUTO_DELETE_DELAY_MINUTES
+                } else {
+                    null
+                },
             )
 
             Result.success(

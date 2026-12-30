@@ -214,6 +214,14 @@ object NotificationHelper {
         return builder.build()
     }
 
+    fun completeNotificationId(outputUri: Uri): Int {
+        return COMPLETE_ID_BASE + (abs(outputUri.toString().hashCode()) % 10_000)
+    }
+
+    fun dismissCompletionNotification(context: Context, outputUri: Uri) {
+        dismissNotification(context, completeNotificationId(outputUri))
+    }
+
     fun showCompressionComplete(
         context: Context,
         originalName: String,
@@ -221,11 +229,12 @@ object NotificationHelper {
         outputUri: Uri,
         originalSizeBytes: Long,
         compressedSizeBytes: Long,
+        autoDeleteMinutes: Long? = null,
     ) {
         ensureChannels(context)
         if (!hasNotificationPermission(context)) return
 
-        val notificationId = COMPLETE_ID_BASE + (abs(outputUri.toString().hashCode()) % 10_000)
+        val notificationId = completeNotificationId(outputUri)
         val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
         val viewIntent = Intent(Intent.ACTION_VIEW).apply {
@@ -262,7 +271,8 @@ object NotificationHelper {
         )
 
         val thumbnail = VideoThumbnailLoader.loadNotificationThumbnail(context, outputUri)
-        val bodyText = "$outputName (was ${Formatters.formatBytes(originalSizeBytes)})"
+        val autoDeleteSuffix = autoDeleteMinutes?.let { " • Auto-deletes in $it min" } ?: ""
+        val bodyText = "$outputName (was ${Formatters.formatBytes(originalSizeBytes)})$autoDeleteSuffix"
         val builder = NotificationCompat.Builder(context, CHANNEL_COMPLETE)
             .setSmallIcon(R.drawable.ic_stat_compress)
             .setContentTitle("Compressed to ${Formatters.formatBytes(compressedSizeBytes)}")

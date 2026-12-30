@@ -1,6 +1,7 @@
 package com.notificationcompress.ui
 
 import android.net.Uri
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -40,14 +41,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.notificationcompress.model.CompressionHistoryEntry
 import com.notificationcompress.model.Formatters
 import com.notificationcompress.model.VideoItem
+import java.util.Date
 import java.util.UUID
 
 data class ActiveCompressionUi(
@@ -70,6 +74,7 @@ fun HomeScreen(
     watchEnabled: Boolean,
     defaultTargetMb: Double,
     onlyNotifyIfLargerThanTarget: Boolean,
+    autoDeleteAfter10Min: Boolean,
     watchAllFolders: Boolean,
     watchedFolders: Set<String>,
     activeCompressions: List<ActiveCompressionUi>,
@@ -80,6 +85,7 @@ fun HomeScreen(
     onToggleWatchEnabled: (Boolean) -> Unit,
     onSelectDefaultTargetMb: (Double) -> Unit,
     onToggleOnlyNotifyIfLarger: (Boolean) -> Unit,
+    onToggleAutoDeleteAfter10Min: (Boolean) -> Unit,
     onEditWatchedFolders: () -> Unit,
     onCancelCompression: (UUID) -> Unit,
     onPickVideo: () -> Unit,
@@ -88,6 +94,7 @@ fun HomeScreen(
     onRefreshVideos: () -> Unit,
     onShareHistoryItem: (CompressionHistoryEntry) -> Unit,
     onOpenHistoryItem: (CompressionHistoryEntry) -> Unit,
+    onKeepHistoryItem: (CompressionHistoryEntry) -> Unit,
     onClearHistory: () -> Unit,
 ) {
     Scaffold(
@@ -132,11 +139,13 @@ fun HomeScreen(
                     watchEnabled = watchEnabled,
                     defaultTargetMb = defaultTargetMb,
                     onlyNotifyIfLargerThanTarget = onlyNotifyIfLargerThanTarget,
+                    autoDeleteAfter10Min = autoDeleteAfter10Min,
                     watchAllFolders = watchAllFolders,
                     watchedFolders = watchedFolders,
                     onToggleWatchEnabled = onToggleWatchEnabled,
                     onSelectDefaultTargetMb = onSelectDefaultTargetMb,
                     onToggleOnlyNotifyIfLarger = onToggleOnlyNotifyIfLarger,
+                    onToggleAutoDeleteAfter10Min = onToggleAutoDeleteAfter10Min,
                     onEditWatchedFolders = onEditWatchedFolders,
                 )
             }
@@ -247,6 +256,7 @@ fun HomeScreen(
                         entry = entry,
                         onShare = { onShareHistoryItem(entry) },
                         onOpen = { onOpenHistoryItem(entry) },
+                        onKeep = { onKeepHistoryItem(entry) },
                     )
                 }
             }
@@ -356,11 +366,13 @@ private fun WatcherSettingsCard(
     watchEnabled: Boolean,
     defaultTargetMb: Double,
     onlyNotifyIfLargerThanTarget: Boolean,
+    autoDeleteAfter10Min: Boolean,
     watchAllFolders: Boolean,
     watchedFolders: Set<String>,
     onToggleWatchEnabled: (Boolean) -> Unit,
     onSelectDefaultTargetMb: (Double) -> Unit,
     onToggleOnlyNotifyIfLarger: (Boolean) -> Unit,
+    onToggleAutoDeleteAfter10Min: (Boolean) -> Unit,
     onEditWatchedFolders: () -> Unit,
 ) {
     Card(
@@ -466,6 +478,31 @@ private fun WatcherSettingsCard(
                 ) {
                     Text("Adjust")
                 }
+            }
+
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Auto-delete after 10 min",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "Automatically delete compressed results 10 minutes after finishing",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = autoDeleteAfter10Min,
+                    onCheckedChange = onToggleAutoDeleteAfter10Min,
+                )
             }
         }
     }
@@ -633,7 +670,14 @@ private fun HistoryEntryCard(
     entry: CompressionHistoryEntry,
     onShare: () -> Unit,
     onOpen: () -> Unit,
+    onKeep: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val isDeleted = entry.deletedAtMs != null
+    val deleteTimeLabel = remember(entry.autoDeleteAtMs) {
+        entry.autoDeleteAtMs?.let { DateFormat.getTimeFormat(context).format(Date(it)) }
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -646,7 +690,11 @@ private fun HistoryEntryCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             VideoThumbnail(
-                uri = entry.outputUri.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
+                uri = if (isDeleted) {
+                    null
+                } else {
+                    entry.outputUri.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                },
                 width = 64.dp,
                 height = 46.dp,
                 cornerRadius = 8.dp,
@@ -674,19 +722,52 @@ private fun HistoryEntryCard(
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                 }
+                if (isDeleted) {
+                    Text(
+                        text = "Auto-deleted",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (deleteTimeLabel != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "Auto-deletes at $deleteTimeLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        TextButton(
+                            onClick = onKeep,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.height(24.dp),
+                        ) {
+                            Text(
+                                text = "Keep",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
             }
 
-            IconButton(onClick = onShare) {
-                Icon(
-                    imageVector = Icons.Rounded.Share,
-                    contentDescription = "Share compressed video",
-                )
-            }
-            IconButton(onClick = onOpen) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "Open compressed video",
-                )
+            if (!isDeleted) {
+                IconButton(onClick = onShare) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = "Share compressed video",
+                    )
+                }
+                IconButton(onClick = onOpen) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Open compressed video",
+                    )
+                }
             }
         }
     }

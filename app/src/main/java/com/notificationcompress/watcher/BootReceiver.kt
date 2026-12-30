@@ -3,6 +3,7 @@ package com.notificationcompress.watcher
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.notificationcompress.compress.AutoDeleteWorker
 import com.notificationcompress.data.AppPrefs
 
 class BootReceiver : BroadcastReceiver() {
@@ -12,6 +13,7 @@ class BootReceiver : BroadcastReceiver() {
             if (AppPrefs(context).watchEnabled) {
                 VideoWatchWorker.scheduleWatcher(context, replaceExisting = true)
             }
+            AutoDeleteWorker.reconcilePendingDeletions(context)
         }
     }
 }

@@ -31,6 +31,15 @@ data class CompressionHistoryEntry(
     val compressedSizeBytes: Long,
     val targetMb: Double,
     val timestampMs: Long,
+    val autoDeleteAtMs: Long? = null,
+    val deletedAtMs: Long? = null,
+)
+
+data class PendingAutoDelete(
+    val id: String,
+    val outputUri: String,
+    val outputName: String,
+    val deleteAtMs: Long,
 )
 
 object Formatters {

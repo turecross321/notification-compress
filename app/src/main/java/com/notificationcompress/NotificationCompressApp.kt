@@ -1,6 +1,7 @@
 package com.notificationcompress
 
 import android.app.Application
+import com.notificationcompress.compress.AutoDeleteWorker
 import com.notificationcompress.data.AppPrefs
 import com.notificationcompress.data.VideoRepository
 import com.notificationcompress.notification.NotificationHelper
@@ -20,5 +21,7 @@ class NotificationCompressApp : Application() {
             }
             VideoWatchWorker.ensureWatcherArmed(this)
         }
+
+        AutoDeleteWorker.reconcilePendingDeletions(this)
     }
 }

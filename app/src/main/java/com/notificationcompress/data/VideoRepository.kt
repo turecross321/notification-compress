@@ -11,6 +11,13 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
 import com.notificationcompress.model.VideoItem
+import java.io.File
+
+enum class DeleteCompressedResult {
+    DELETED,
+    ALREADY_GONE,
+    FAILED,
+}
 
 data class NewVideoScanResult(
     val readyVideos: List<VideoItem>,
@@ -446,6 +453,71 @@ object VideoRepository {
         }
 
         return folders.sortedWith(String.CASE_INSENSITIVE_ORDER)
+    }
+
+    fun deleteCompressedVideo(context: Context, uri: Uri): DeleteCompressedResult {
+        return try {
+            when (uri.scheme) {
+                "file" -> {
+                    val path = uri.path ?: return DeleteCompressedResult.ALREADY_GONE
+                    val file = File(path)
+                    if (!file.exists()) {
+                        DeleteCompressedResult.ALREADY_GONE
+                    } else if (file.delete()) {
+                        DeleteCompressedResult.DELETED
+                    } else {
+                        DeleteCompressedResult.FAILED
+                    }
+                }
+                else -> {
+                    var legacyFilePath: String? = null
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                        @Suppress("DEPRECATION")
+                        val dataColName = MediaStore.Video.Media.DATA
+                        try {
+                            context.contentResolver.query(
+                                uri,
+                                arrayOf(dataColName),
+                                null,
+                                null,
+                                null,
+                            )?.use { cursor ->
+                                if (cursor.moveToFirst()) {
+                                    val idx = cursor.getColumnIndex(dataColName)
+                                    if (idx >= 0) {
+                                        legacyFilePath = cursor.getString(idx)
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {
+                            // Best-effort lookup for pre-Q file cleanup
+                        }
+                    }
+
+                    val deletedRows = context.contentResolver.delete(uri, null, null)
+
+                    var legacyFileDeleted = false
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !legacyFilePath.isNullOrBlank()) {
+                        val file = File(legacyFilePath!!)
+                        if (file.exists()) {
+                            legacyFileDeleted = file.delete()
+                        }
+                    }
+
+                    if (deletedRows > 0 || legacyFileDeleted) {
+                        DeleteCompressedResult.DELETED
+                    } else {
+                        DeleteCompressedResult.ALREADY_GONE
+                    }
+                }
+            }
+        } catch (_: SecurityException) {
+            DeleteCompressedResult.FAILED
+        } catch (_: IllegalArgumentException) {
+            DeleteCompressedResult.ALREADY_GONE
+        } catch (_: Exception) {
+            DeleteCompressedResult.FAILED
+        }
     }
 
     private fun buildVideoProjection(): Array<String> {

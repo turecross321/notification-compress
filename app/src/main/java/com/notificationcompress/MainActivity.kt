@@ -28,6 +28,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import com.notificationcompress.compress.AutoDeleteWorker
 import com.notificationcompress.compress.VideoCompressWorker
 import com.notificationcompress.data.AppPrefs
 import com.notificationcompress.data.VideoRepository
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
     private var watchEnabled by mutableStateOf(true)
     private var defaultTargetMb by mutableDoubleStateOf(20.0)
     private var onlyNotifyIfLargerThanTarget by mutableStateOf(false)
+    private var autoDeleteAfter10Min by mutableStateOf(false)
     private var watchAllFolders by mutableStateOf(false)
     private var watchedFolders by mutableStateOf<Set<String>>(AppPrefs.DEFAULT_WATCHED_FOLDERS)
     private var availableFolders by mutableStateOf<List<String>>(emptyList())
@@ -117,12 +119,16 @@ class MainActivity : ComponentActivity() {
 
         handleIncomingIntent(intent)
 
-        val workInfosFlow = WorkManager.getInstance(this)
+        val workManager = WorkManager.getInstance(this)
+        val workInfosFlow = workManager
             .getWorkInfosByTagFlow(VideoCompressWorker.WORK_TAG)
+        val autoDeleteWorkInfosFlow = workManager
+            .getWorkInfosByTagFlow(AutoDeleteWorker.WORK_TAG)
 
         setContent {
             NotificationCompressTheme {
                 val workInfos by workInfosFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+                val autoDeleteWorkInfos by autoDeleteWorkInfosFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
                 val activeCompressions = workInfos
                     .filter { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
@@ -147,8 +153,11 @@ class MainActivity : ComponentActivity() {
                 val finishedSignature = workInfos
                     .filter { it.state.isFinished }
                     .joinToString(",") { "${it.id}:${it.state.name}" }
+                val autoDeleteFinishedSignature = autoDeleteWorkInfos
+                    .filter { it.state.isFinished }
+                    .joinToString(",") { "${it.id}:${it.state.name}" }
 
-                LaunchedEffect(finishedSignature) {
+                LaunchedEffect(finishedSignature, autoDeleteFinishedSignature) {
                     refreshHistory()
                 }
 
@@ -159,6 +168,7 @@ class MainActivity : ComponentActivity() {
                     watchEnabled = watchEnabled,
                     defaultTargetMb = defaultTargetMb,
                     onlyNotifyIfLargerThanTarget = onlyNotifyIfLargerThanTarget,
+                    autoDeleteAfter10Min = autoDeleteAfter10Min,
                     watchAllFolders = watchAllFolders,
                     watchedFolders = watchedFolders,
                     activeCompressions = activeCompressions,
@@ -183,6 +193,14 @@ class MainActivity : ComponentActivity() {
                         onlyNotifyIfLargerThanTarget = enabled
                         prefs.onlyNotifyIfLargerThanTarget = enabled
                     },
+                    onToggleAutoDeleteAfter10Min = { enabled ->
+                        autoDeleteAfter10Min = enabled
+                        prefs.autoDeleteCompressedAfter10Min = enabled
+                        if (!enabled) {
+                            AutoDeleteWorker.cancelAll(this@MainActivity)
+                            refreshHistory()
+                        }
+                    },
                     onEditWatchedFolders = {
                         loadAvailableFolders()
                         showFoldersDialog = true
@@ -194,6 +212,10 @@ class MainActivity : ComponentActivity() {
                     onRefreshVideos = { loadRecentVideos() },
                     onShareHistoryItem = { entry -> shareHistoryEntry(entry) },
                     onOpenHistoryItem = { entry -> openHistoryEntry(entry) },
+                    onKeepHistoryItem = { entry ->
+                        AutoDeleteWorker.cancelForEntry(this@MainActivity, entry.id)
+                        refreshHistory()
+                    },
                     onClearHistory = {
                         prefs.clearHistory()
                         refreshHistory()
@@ -242,6 +264,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         val hadVideoPermissionBefore = hasVideoPermission
         refreshPermissionsState()
+        AutoDeleteWorker.reconcilePendingDeletions(this)
         refreshHistory()
 
         if (!hadVideoPermissionBefore && hasVideoPermission) {
@@ -262,6 +285,7 @@ class MainActivity : ComponentActivity() {
         watchEnabled = prefs.watchEnabled
         defaultTargetMb = prefs.defaultTargetMb
         onlyNotifyIfLargerThanTarget = prefs.onlyNotifyIfLargerThanTarget
+        autoDeleteAfter10Min = prefs.autoDeleteCompressedAfter10Min
         watchAllFolders = prefs.watchAllFolders
         watchedFolders = prefs.watchedFolders
     }
